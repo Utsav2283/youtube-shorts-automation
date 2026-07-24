@@ -1,81 +1,60 @@
-name: YouTube Shorts Automation
+"""
+Checks the source channel's RSS feed for a new video.
+Writes results to GITHUB_OUTPUT so the workflow can decide next steps.
+"""
+import os
+import feedparser
 
-on:
-  schedule:
-    - cron: "*/15 * * * *"
-  workflow_dispatch:
+CHANNEL_ID = os.environ["SOURCE_CHANNEL_ID"]
+STATE_FILE = "state/last_video_id.txt"
 
-permissions:
-  contents: write
 
-jobs:
-  check-and-process:
-    runs-on: ubuntu-latest
-    timeout-minutes: 350
+def get_latest_video():
+    url = f"https://www.youtube.com/feeds/videos.xml?channel_id={CHANNEL_ID}"
+    feed = feedparser.parse(url)
+    if not feed.entries:
+        return None
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+    entry = feed.entries[0]
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
+    return {
+        "video_id": entry.yt_videoid,
+        "video_url": entry.link,
+        "title": entry.title,
+    }
 
-      - name: Install FFmpeg and Node.js
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg nodejs npm
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          python -m pip install --upgrade yt-dlp
+def main():
+    latest = get_latest_video()
+    gh_output = os.environ.get("GITHUB_OUTPUT")
 
-      - name: Show versions
-        run: |
-          python --version
-          yt-dlp --version
-          ffmpeg -version
-          node --version
-          npm --version
+    if latest is None:
+        print("Could not fetch feed.")
+        if gh_output:
+            with open(gh_output, "a") as f:
+                f.write("new_video=false\n")
+        return
 
-      - name: Create cookies.txt
-        run: |
-          cat << 'EOF' > cookies.txt
-          ${{ secrets.YT_COOKIES }}
-          EOF
+    last_id = ""
+    if os.path.exists(STATE_FILE):
+        with open(STATE_FILE) as f:
+            last_id = f.read().strip()
 
-      - name: Check for new video
-        id: check
-        env:
-          SOURCE_CHANNEL_ID: ${{ secrets.SOURCE_CHANNEL_ID }}
-        run: |
-          python scripts/check_new_video.py
+    if latest["video_id"] != last_id:
+        print(f"New video: {latest['title']}")
 
-      - name: Debug yt-dlp formats
-        if: steps.check.outputs.new_video == 'true'
-        run: |
-          echo "Video URL: ${{ steps.check.outputs.video_url }}"
-          yt-dlp --cookies cookies.txt -F "${{ steps.check.outputs.video_url }}"
+        if gh_output:
+            with open(gh_output, "a") as f:
+                f.write("new_video=true\n")
+                f.write(f"video_id={latest['video_id']}\n")
+                f.write(f"video_url={latest['video_url']}\n")
+    else:
+        print("No new video.")
 
-      - name: Run pipeline
-        if: steps.check.outputs.new_video == 'true'
-        env:
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
-          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
-          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-          MAX_CLIPS_PER_VIDEO: "3"
-        run: |
-          python scripts/pipeline.py "${{ steps.check.outputs.video_url }}" "${{ steps.check.outputs.video_id }}"
+        if gh_output:
+            with open(gh_output, "a") as f:
+                f.write("new_video=false\n")
 
-      - name: Commit updated state
-        if: steps.check.outputs.new_video == 'true'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add state/last_video_id.txt
-          git commit -m "Processed ${{ steps.check.outputs.video_id }}" || echo "Nothing to commit"
-          git push
+
+if __name__ == "__main__":
+    main()
