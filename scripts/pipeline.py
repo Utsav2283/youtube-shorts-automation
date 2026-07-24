@@ -36,14 +36,14 @@ def main():
         run([
             "yt-dlp",
             "--cookies", "cookies.txt",
-            "-f", "bestvideo[height<=1080]+bestaudio/best",
+            "-f", "bv*+ba/b",
             "-o", source_video,
             video_url
         ])
     else:
         run([
             "yt-dlp",
-            "-f", "bestvideo[height<=1080]+bestaudio/best",
+            "-f", "bv*+ba/b",
             "-o", source_video,
             video_url
         ])
