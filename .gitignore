@@ -1,0 +1,4 @@
+work/
+client_secret.json
+*.pyc
+__pycache__/
